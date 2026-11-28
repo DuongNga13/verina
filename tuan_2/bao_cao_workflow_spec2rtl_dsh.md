@@ -1,36 +1,28 @@
+<img width="1185" height="645" alt="Screenshot 2026-11-28 105153" src="https://github.com/user-attachments/assets/676e096a-dc53-4382-8b86-d049801ff2d2" />
+
 # BÁO CÁO KỸ THUẬT: CẢI TIẾN KIẾN TRÚC WORKFLOW SPEC2RTL-AGENT VÀ CHUẨN HÓA TRÊN DEEPSEEK HARNESS (`dsh`)
-
-**Phân hệ phụ trách:** Điều phối Luồng Công việc (Workflow Architecture & Orchestration)  
-**Đối tượng tham chiếu:** *Spec2RTL-Agent: Automated Hardware Code Generation from Complex Specifications Using LLM Agent Systems* (arXiv:2506.13905v2)  
-**Nền tảng triển khai mục tiêu:** DeepSeek Harness (`dsh` — Cordis Plugin & `workflow-ptc`)
-
----
-
-## CHƯƠNG 1: TỔNG QUAN & ĐẶT VẤN ĐỀ
+## I: TỔNG QUAN & ĐẶT VẤN ĐỀ
 
 ### 1.1. Kiến trúc gốc của Spec2RTL-Agent (Figure 3)
-Hệ thống *Spec2RTL-Agent* tự động hóa quá trình chuyển đổi từ tài liệu đặc tả phần cứng phức tạp (PDF) sang mã RTL (Verilog/SystemVerilog) thông qua công cụ High-Level Synthesis (HLS), gồm 4 khối chính:
+Hệ thống *Spec2RTL-Agent* tự động hóa quá trình chuyển đổi từ tài liệu đặc tả phần cứng phức tạp sang mã RTL (Verilog/SystemVerilog) thông qua công cụ High-Level Synthesis (HLS), gồm 4 khối chính:
 1. **Khối 1 — Iterative Understanding and Reasoning:** Đọc hiểu đặc tả, phân rã thành các hàm con (`Sub-Func 1..N`) và lập kế hoạch thực thi (`Implementation Plan`).
 2. **Khối 2 — Implementation Plan & Progressive Coding:** Triển khai tuần tự từng `Sub-Func` qua 3 bước ngôn ngữ (`Pseudo Coder` $\rightarrow$ `Python Coder` $\rightarrow$ `C++ Coder`) kèm vòng lặp `Coder Design` (`Verifier`, `Prompt Optimizer`, `Code Generator`).
 3. **Khối 3 — Adaptive Reflection & Candidate Actions:** Khi kiểm thử thất bại, `Analysis Agent` và `Reflection Agent` chọn 1 trong 4 hướng xử lý (`Choice 1`: sửa mô tả; `Choice 2`: quay lại `Sub-Func` trước; `Choice 3`: viết lại `Sub-Func` hiện tại; `Choice 4`: gọi con người can thiệp).
 4. **Khối 4 — Code Optimization and Conversion:** Tối ưu hóa mã C++ đã đạt chuẩn và đưa qua `HLS Tool` để xuất mã RTL.
 
 ### 1.2. Các hạn chế mang tính cấu trúc của Workflow gốc
-Qua phân tích chuyên sâu quy trình vận hành của *Spec2RTL-Agent*, nhóm xác định **5 điểm nghẽn cốt lõi** làm giảm độ tin cậy và khả năng tự động hóa thực tế:
 
-1. **Nút thắt đơn mô hình (Single-Model Bottleneck):** Hệ thống sử dụng duy nhất một mô hình LLM cho mọi vai trò từ đọc hiểu đặc tả dài, viết Python chuẩn, sinh mã C++ HLS đến tự phân tích lỗi của chính mình. Không một mô hình đơn lẻ nào tối ưu đồng thời cho cả suy luận kiến trúc, lập trình kịch bản kiểm thử và tối ưu cú pháp phần cứng cấp thấp.
+1. **1 mô hình:** Hệ thống sử dụng duy nhất một mô hình LLM cho mọi vai trò từ đọc hiểu đặc tả dài, viết Python chuẩn, sinh mã C++ HLS đến tự phân tích lỗi của chính mình. Không một mô hình đơn lẻ nào tối ưu đồng thời cho cả suy luận kiến trúc, lập trình kịch bản kiểm thử và tối ưu cú pháp phần cứng cấp thấp.
 2. **Thực thi tuần tự cứng nhắc (`Sequential Sub-Func`):** Các `Sub-Func 1..N` phải chờ nhau hoàn thành nối đuôi do thiếu cơ chế khóa giao diện từ trước. Điều này làm tăng mạnh thời gian chạy và khiến ngữ cảnh hội thoại phình to qua từng hàm con (*context pollution*).
-3. **Lệch giao diện & Kiểm chứng tự quy chiếu (Interface Drift & Circular Verification):** Vì chữ ký hàm không được đóng băng trước khi viết code, các `Sub-Func` dễ lệch kiểu dữ liệu (`ap_uint`, `hls::stream`) khi ghép lên tầng đỉnh (`Top-Level`). Đồng thời, việc để LLM tự viết mã nguồn lẫn tự viết testbench kiểm tra dễ tạo ra sự "đồng thuận sai lầm" khi hiểu sai đặc tả ngay từ đầu.
-4. **Hiệu ứng "mù điểm nhận thức" khi phản tư (`Self-Reflection Blindness`):** Khi `C++ Coder` viết sai, chính mô hình đó lại đóng vai `Analysis Agent` tự soi lỗi của mình và viết lại toàn bộ hàm (`Regeneration`). Hệ quả là mô hình dễ lặp lại lối mòn tư duy cũ hoặc làm hỏng phần mã đang chạy đúng (*regression*).
+3. **Lệch giao diện & Kiểm chứng tự quy chiếu (Interface Drift & Circular Verification):** Vì chữ ký hàm không được đóng băng trước khi viết code, các `Sub-Func` dễ lệch kiểu dữ liệu (`ap_uint`, `hls::stream`) khi ghép lên tầng đỉnh (`Top-Level`). Để LLM tự viết mã nguồn lẫn tự viết testbench kiểm tra dễ tạo ra sự "đồng thuận sai lầm" khi hiểu sai đặc tả ngay từ đầu.
+4. **"mù điểm nhận thức"(`Self-Reflection Blindness`):** Khi `C++ Coder` viết sai, chính mô hình đó lại đóng vai `Analysis Agent` tự soi lỗi của mình và viết lại toàn bộ hàm (`Regeneration`). Hệ quả là mô hình dễ lặp lại lối mòn tư duy cũ hoặc làm hỏng phần mã đang chạy đúng (*regression*).
 5. **Phụ thuộc can thiệp thủ công và thiếu ép luồng cứng:** Thống kê trong bài báo gốc cho thấy hệ thống vẫn cần trung bình **4.33 lần con người can thiệp (`Choice 4`)** trên mỗi thiết kế. Ngoài ra, việc điều phối chỉ dựa vào nhắc nhở bằng prompt khiến Agent dễ bỏ qua bước kiểm tra hoặc ghi đè ngoài ý muốn.
 
 ---
 
-## CHƯƠNG 2: ĐỀ XUẤT KIẾN TRÚC WORKFLOW CẢI TIẾN
+## II: ĐỀ XUẤT KIẾN TRÚC WORKFLOW CẢI TIẾN
 
-Để khắc phục triệt để các hạn chế trên mà vẫn **kế thừa trọn vẹn khung 4 khối chuẩn của Figure 3**, phân hệ Workflow đề xuất tái cấu trúc trọng tâm vào **Khối 2 (từ `Sub-Func` trở đi)** và **Khối 3** theo hai nguyên lý: **(1) Phân vai chuyên biệt theo thế mạnh từng Model** và **(2) Khóa hợp đồng để chạy song song đồng nhất 1 Model ở tầng `Sub-Func`**.
-
-### 2.1. Phân tích điểm mạnh – yếu & Chiến lược đặt đúng Model (`M1`–`M4` & `TOOL`)
+### 2.1. Model (`M1`–`M4` & `TOOL`)
 
 Thay vì dùng 1 model duy nhất hoặc chạy 4 model cạnh tranh lãng phí trên mọi hàm con, hệ thống phân công **4 nhóm Model chuyên biệt kết hợp Tool xác định**:
 
@@ -49,8 +41,7 @@ Thay vì dùng 1 model duy nhất hoặc chạy 4 model cạnh tranh lãng phí 
 * `Decomposer Agent` không chỉ liệt kê tên các `Sub-Func 1..N`, mà bắt buộc xuất kèm **danh sách phụ thuộc (`calls`)** dựa trên đặc tả (ví dụ trong AES: `KeyExpansion` gọi `SubWord` và `RotWord`, còn `SubBytes`, `ShiftRows`, `MixColumns` không gọi hàm khác bên trong).
 * `Verifier [M2]` kiểm tra chéo tính đầy đủ của Input/Output và trường `calls` trước khi xuất `Implementation Plan`.
 
-#### B. Khối 2A (`Implementation Plan: Sub-Func Pool`) — Thay đổi bản chất từ Tuần tự sang Song song
-Đây là điểm chuyển biến đầu tiên từ đoạn `Sub-Func`:
+#### B. Khối 2A (`Implementation Plan: Sub-Func Pool`) Thay đổi bản chất từ Tuần tự sang Song song
 1. **`Contract Lock` (Khóa hợp đồng giao diện):** Trước khi viết phần thân hàm, hệ thống tạo lập bản đặc tả giao diện bất biến (chữ ký hàm, kiểu dữ liệu `ap_uint`, chuẩn `hls::stream`). Toàn bộ các Worker phía sau chỉ được phép điền phần thân `{ ... }`, triệt tiêu hoàn toàn lỗi lệch chân cắm khi ghép `Top-Level`.
 2. **`Wave Scheduler` (Lập lịch theo đợt Wave):** Đọc trường `calls` để tách đồ thị phụ thuộc (DAG) thành các Wave:
    * **Wave 0 (`W0`):** Các `Sub-Func` không gọi hàm con khác bên trong thân code $\rightarrow$ được phép thực thi **đồng thời**.
@@ -68,7 +59,7 @@ Mỗi `Sub-Func` đi qua một "phòng sạch" độc lập theo 3 bước:
    * `Verifier [TOOL]` chạy biên dịch Clang (`C-Sim`) đối chiếu kết quả thực thi C++ với `Python Oracle`, kết hợp quét `HLS Lint`.
    * Nếu lỗi nhẹ (1–2 lần đầu), `Prompt Optimizer [M2]` tinh chỉnh gợi ý lỗi để `Code Generator [M3]` thực hiện **vá cục bộ (AST Patch)** thay vì viết lại toàn bộ file.
 
-#### D. Khối 3 (`Adaptive Reflection & Candidate Actions`) — Tách não & Leo thang có kiểm soát
+#### D. Khối 3 (`Adaptive Reflection & Candidate Actions`)
 Khối 3 chỉ được kích hoạt khi một `Sub-Func` thất bại sau ngưỡng thử nhẹ tại Khối 2B:
 1. **`Analysis Agent [M4]` + `Reflection Agent [M1]`:** Sử dụng `M4` (khác họ model với `M3`) để đọc log lỗi HLS/Contract của `M3`, sau đó `M1` tổng hợp nguyên nhân gốc và chọn 1 trong 4 nhánh:
    * **`Choice 1` (Lỗi Spec):** Quay về `Description Agent [M1]` ở Khối 1 cập nhật đặc tả của riêng hàm lỗi.
@@ -81,7 +72,7 @@ Khối 3 chỉ được kích hoạt khi một `Sub-Func` thất bại sau ngư�
 
 ---
 
-## CHƯƠNG 3: CHUẨN HÓA & HIỆN THỰC HÓA TRÊN DEEPSEEK HARNESS (`dsh`)
+## III: CHUẨN HÓA TRÊN DEEPSEEK HARNESS (`dsh`)
 
 Để biến sơ đồ logic ở Chương 2 thành một hệ thống phần mềm chạy ổn định, không bị LLM "làm tắt" hay bỏ qua bước kiểm thử, toàn bộ Workflow được đóng gói thành Plugin trên nền tảng **DeepSeek Harness (`dsh`)** (TypeScript/Node.js trên khung **Cordis**).
 
@@ -114,31 +105,3 @@ Workflow không chỉnh sửa mã nguồn lõi của `dsh`, mà được cài đ
    * Hễ Agent vừa lưu xong mã C++/RTL, hook `tools/post-execute` lập tức kích hoạt `rtl_lint` / `rtl_sim` mà không cần chờ Agent tự giác gọi lệnh test. Log lỗi rút gọn được gắn trực tiếp vào `additionalContext` cho lượt phản hồi ngay sau đó.
 4. **Cấm dừng sớm khi chưa đạt chuẩn (`agent/turn-stopping` — Bước 5):**
    * Khi Agent định kết thúc lượt và báo hoàn thành, listener tại `agent/turn-stopping` đối chiếu trạng thái kiểm thử. Nếu chưa Pass 100%, hệ thống gọi `agent.steer(...)` ép Agent tiếp tục sửa lỗi. Chỉ khi đạt chuẩn hoàn toàn, tool kết thúc mới gọi `ToolExecution.concludeTurn()`.
-
----
-
-## CHƯƠNG 4: PHỐI HỢP LIÊN NHÓM & KỲ VỌNG ĐÁNH GIÁ
-
-### 4.1. Giao diện phối hợp trong nhóm 4 thành phần
-Kiến trúc Workflow này đóng vai trò "xương sống điều phối" liên kết trực tiếp với 3 thành viên còn lại của nhóm:
-* **Workflow (Điều phối trung tâm):** Quản lý State Machine của `workflow-ptc`, chia Wave, gọi `spawn` theo `agentPreset`, quản lý `Choice 1..4` và `turn-stopping`.
-* **Hook:** Hiện thực hóa các listener `agent/pre-step`, `tools/post-execute`, `ctx.tools.guard()` và chuẩn hóa log lỗi từ trình biên dịch/mô phỏng thành `additionalContext` sạch.
-* **RAG:** Cung cấp tri thức tham khảo (mẫu thiết kế HLS chuẩn, giải pháp sửa lỗi pragma/handshake) được nạp vào `dynamic section callback` hoặc pha `Reflection` khi `M3` / `M4` gặp lỗi khó.
-* **Skill:** Đóng gói các năng lực thao tác công cụ cụ thể (`dsh-tool-office`, `rtl_lint`, `rtl_sim`, `vcd_inspect`, `yosys_synth`) dưới dạng `defineTool` chuẩn `output.schema` để Workflow và Agent gọi trực tiếp.
-
-### 4.2. So sánh tổng hợp giữa Baseline và Workflow Đề xuất
-
-| Tiêu chí đánh giá | Spec2RTL-Agent (Baseline Fig. 3) | Workflow Đề xuất (Chuẩn hóa trên `dsh`) |
-| :--- | :--- | :--- |
-| **Sử dụng Model** | 1 Model duy nhất cho mọi tác vụ | Phân vai `M1`–`M4` đúng thế mạnh; dùng 1 `M3` đồng nhất cho tầng `Sub-Func` |
-| **Thực thi `Sub-Func`** | Tuần tự nối đuôi nhau | Chia Wave (`W0` song song qua `parallel()`, `W1` theo DAG) |
-| **Quản lý ngữ cảnh** | Dồn chung lịch sử $\rightarrow$ dễ loãng & lỗi dây chuyền | Cô lập từng `Sub-Func` bằng `spawn` trắng + giữ Contract bằng `interpolate: false` |
-| **Kiểm chứng (`Verifier`)** | LLM tự viết testbench tự chấm | `Python Golden Oracle` (`M2`) + Tool xác định (`rtl_sim`/`rtl_lint`) + Hook `post-execute` |
-| **Sửa lỗi (`Reflection`)** | Tự soi lỗi chính mình, viết lại cả file | Soi chéo khác não (`M4` + `M1`), vá cục bộ, leo thang `Choice 3` sang `M4` khi kẹt $> 2$ lần |
-| **Kỷ luật thực thi** | Nhắc bằng prompt (dễ làm tắt) | Ép cứng bằng code `dsh`: `restrict()`, `guard()`, `pre-step`, `turn-stopping` |
-
----
-
-## CHƯƠNG 5: KẾT LUẬN
-
-Kiến trúc Workflow đề xuất đã giải quyết trực diện các lỗ hổng thực thi của *Spec2RTL-Agent* mà không phá vỡ cấu trúc 4 pha đã được kiểm chứng của bài báo gốc. Việc kết hợp **phân vai mô hình theo thế mạnh**, **song song hóa `Sub-Func` đồng nhất bằng 1 model `M3` dưới ràng buộc `Contract Lock`**, cùng **cơ chế ép luồng cứng của DeepSeek Harness (`dsh`)** tạo ra một quy trình vừa tối ưu chi phí/tốc độ, vừa nâng cao độ tin cậy để sẵn sàng cho bước tổng hợp phần cứng RTL thực tế.
